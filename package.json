@@ -1,0 +1,23 @@
+{
+  "name": "staffscheduler",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/web",
+    "apps/desktop"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "setup": "npx --yes wasm-pack@0.15.2 build crates/scheduler-wasm --target web --scope staffscheduler --out-dir ../../packages/engine-wasm --release && npm install",
+    "build:wasm": "npx --yes wasm-pack@0.15.2 build crates/scheduler-wasm --target web --scope staffscheduler --out-dir ../../packages/engine-wasm --release",
+    "dev": "npm run build:wasm && npm run dev -w apps/web",
+    "build": "npm run build:wasm && npm run build -w apps/web",
+    "test": "npm test -w apps/web",
+    "lint": "npm run lint -w apps/web",
+    "desktop:dev": "npm run build:wasm && npm run dev -w apps/desktop",
+    "desktop:build": "npm run build:wasm && npm run build -w apps/desktop"
+  }
+}

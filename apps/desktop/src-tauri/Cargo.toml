@@ -1,0 +1,23 @@
+[package]
+name = "staffscheduler-desktop"
+description = "Tauri 2 desktop shell: thin native commands over the shared Rust crates."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Enables the OR-Tools CP-SAT backend in the native engine (needs OR-Tools installed).
+cpsat = ["scheduler-engine/cpsat"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+scheduler-core.workspace = true
+scheduler-engine.workspace = true
+scheduler-store.workspace = true
+tauri.workspace = true
+serde.workspace = true
+anyhow.workspace = true

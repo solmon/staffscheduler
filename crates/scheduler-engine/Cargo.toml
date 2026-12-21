@@ -1,0 +1,23 @@
+[package]
+name = "scheduler-engine"
+description = "Scheduling engine: solver registry, pure-Rust backends (wasm + native), optional OR-Tools CP-SAT (native)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Native only: requires OR-Tools (C++ library + headers) on the build host. See README.
+cpsat = ["dep:cp_sat"]
+wasm = ["scheduler-core/wasm", "dep:tsify", "dep:wasm-bindgen"]
+
+[dependencies]
+scheduler-core.workspace = true
+serde.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+cp_sat = { workspace = true, optional = true }
+tsify = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
