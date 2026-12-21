@@ -10,3 +10,11 @@ export function resolveMode(mode: ThemeMode, systemPrefersDark: boolean): "light
 export function parseMode(value: string | null): ThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
+
+export const ACCENTS = ["default", "indigo", "blue", "teal", "rose", "amber"] as const;
+export type Accent = (typeof ACCENTS)[number];
+export const ACCENT_STORAGE_KEY = "ss-accent";
+/** "default" is the built-in accent (no data-accent attribute). */
+export function parseAccent(value: string | null): Accent {
+  return (ACCENTS as readonly string[]).includes(value ?? "") ? (value as Accent) : "default";
+}

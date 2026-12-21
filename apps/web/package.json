@@ -14,7 +14,9 @@
   "dependencies": {
     "@heroui/react": "^3.2.9",
     "@heroui/styles": "^3.0.1",
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "@staffscheduler/scheduler-wasm": "*",
+    "@tanstack/react-virtual": "^3.15.4",
     "@tauri-apps/api": "^2.13.0",
     "comlink": "^4.4.2",
     "lucide-react": "^1.94.0",
@@ -24,6 +26,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/react": "*",
+    "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.1",

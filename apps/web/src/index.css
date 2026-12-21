@@ -13,6 +13,8 @@
   --gap: oklch(0.65 0.21 25);
   --brand-from: oklch(0.62 0.21 275);
   --brand-to: oklch(0.66 0.22 350);
+  --breach-hard: oklch(0.58 0.22 25);
+  --breach-soft: oklch(0.75 0.15 70);
 }
 .dark,
 [data-theme="dark"] {
@@ -22,6 +24,8 @@
   --gap: oklch(0.70 0.19 25);
   --brand-from: oklch(0.70 0.18 275);
   --brand-to: oklch(0.72 0.19 350);
+  --breach-hard: oklch(0.68 0.19 25);
+  --breach-soft: oklch(0.80 0.14 75);
 }
 
 @theme inline {
@@ -31,7 +35,16 @@
   --color-gap: var(--gap);
   --color-brand-from: var(--brand-from);
   --color-brand-to: var(--brand-to);
+  --color-breach-hard: var(--breach-hard);
+  --color-breach-soft: var(--breach-soft);
 }
+
+/* Accent presets (FR-UI-003). `:root[...]` outranks HeroUI's :root/.dark defaults. */
+:root[data-accent="indigo"] { --accent: oklch(0.56 0.2 275); --brand-from: oklch(0.6 0.2 275); --brand-to: oklch(0.64 0.2 310); }
+:root[data-accent="teal"] { --accent: oklch(0.6 0.12 190); --brand-from: oklch(0.62 0.12 190); --brand-to: oklch(0.68 0.14 155); }
+:root[data-accent="rose"] { --accent: oklch(0.6 0.2 10); --brand-from: oklch(0.62 0.2 10); --brand-to: oklch(0.68 0.18 40); }
+:root[data-accent="amber"] { --accent: oklch(0.66 0.15 65); --brand-from: oklch(0.68 0.15 65); --brand-to: oklch(0.66 0.18 35); }
+:root[data-accent="blue"] { --accent: oklch(0.62 0.195 254); --brand-from: oklch(0.62 0.19 254); --brand-to: oklch(0.66 0.17 220); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "io.github.solmon.staffscheduler",
   "build": {
-    "beforeDevCommand": "npm run dev -w apps/web",
+    "beforeDevCommand": "npm run dev -w @staffscheduler/web",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build -w apps/web",
+    "beforeBuildCommand": "npm run build -w @staffscheduler/web",
     "frontendDist": "../../web/dist"
   },
   "app": {

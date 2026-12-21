@@ -99,7 +99,7 @@ crates/
   scheduler-engine     problem index, solver registry, heuristic,         wasm + native
                        CP-SAT adapter (feature, native only), repair
   scheduler-io         Excel/CSV import-export, .ics, exchange files      wasm + native
-  scheduler-store      SQLite repositories + migrations                   native (web: per spike)
+  scheduler-store      SQLite repositories + migrations                   native (web: TS store, ADR-0015)
   scheduler-wasm       wasm-bindgen API + tsify types for apps/web        wasm
 Cargo.toml             Cargo workspace
 package.json           npm workspaces (apps/web, apps/desktop)
@@ -111,7 +111,7 @@ package.json           npm workspaces (apps/web, apps/desktop)
 core ← rules ← scoring ← engine
 core, rules ← io
 core ← store
-core, rules, scoring, engine, io ← wasm        (no store unless the spike succeeds)
+core, rules, scoring, engine, io ← wasm        (no store: the web store is TypeScript, ADR-0015)
 all crates ← apps/desktop
 apps/web → scheduler-wasm (generated package) and platform adapters only
 ```
@@ -124,13 +124,16 @@ apps/web → scheduler-wasm (generated package) and platform adapters only
 
 | Area | Status (2026-12-21) |
 |---|---|
-| `scheduler-core` | ✅ Role + skill-level + credential eligibility with reason codes; one job per shift, no fractional effort yet |
-| `scheduler-engine` | ✅ `Solver` trait, capability descriptors, registry with `auto`, greedy backend, independent checker. CP-SAT adapter written but **never compiled**. Heuristic local search **not started**. |
-| `scheduler-store` | ✅ SQLite workspace with `user_version` migrations (native). Web persistence spike pending. |
-| `scheduler-wasm` + `apps/web` | ✅ React + HeroUI v3 + Tailwind v4, light/dark/system, design-system wrapper, engine worker, sample-workspace dashboard |
-| `apps/desktop` | ✅ Tauri 2 shell with mirrored commands. **Not yet built** (needs WebKitGTK/WebView2 toolchain). |
-| Old `scheduler-server` (Axum), `scheduler-ui` (Leptos), DuckDB store | Removed |
-| `scheduler-rules`, `scheduler-scoring`, `scheduler-io` | ⏳ Not started |
+| `scheduler-core` | ✅ Model v2: fractional effort, skill levels, credentials, leave, preferences, DST-aware calendar; sample generator |
+| `scheduler-rules` | ✅ Typed catalog (24 rule types), scope resolution with overrides, contradiction checks, sink-based evaluator, independent checker |
+| `scheduler-scoring` | ✅ Spec 04 metrics, Jain's fairness per peer group, sub-scores, dominance, diffs |
+| `scheduler-engine` | ✅ Greedy + late-acceptance hill climbing (heuristic) backends, profiles, diversity, repair (call-outs), explanations. CP-SAT adapter **never compiled locally**; CI job is non-blocking |
+| `scheduler-io` | ✅ Excel/CSV import with preview, department/roster workbooks, CSV, `.ics`, sealed exchange files (lend, commit, rule pack) |
+| `scheduler-store` | ✅ Schema v2 (document store), versioned publishing, audit, settings, backup before migration (native) |
+| `apps/web` | ✅ Full product UI; web store over official SQLite WASM in OPFS ([ADR-0015](adr/0015-web-store-and-delivery-dependencies.md), Proposed); offline PWA |
+| `apps/desktop` | ✅ Tauri 2 commands mirror the engine and store. **Not yet compiled** locally (needs WebKitGTK); compiled by CI |
+| CI / delivery | ✅ CI (fmt, clippy, tests, wasm32, web build, size budget, cargo-deny, npm audit, desktop compile), GitHub Pages deploy, draft desktop releases. ⏳ Windows code signing, updater, SBOM |
+| Gaps | ⏳ FR-IMP-003 error workbook (errors are listed on screen only); passphrase encryption; storage-persistence prompt |
 
 ## Crosscutting concepts
 
@@ -160,7 +163,7 @@ Instants are stored in UTC along with the department's IANA time zone. Shift ins
 | Encryption at rest | Desktop: SQLCipher passphrase (optional). Web: passphrase encryption on download (AES-256-GCM, Argon2id). Device encryption recommended. |
 | Untrusted files | Size limits, schema checks, no formula or macro evaluation, checksums on exchange files |
 | Desktop isolation | Tauri capabilities allow only the app's own commands. Paths come only from native dialogs. |
-| Supply chain | Lockfiles; `cargo deny`, `cargo audit` and `npm audit`; CI-only signed releases; SBOM |
+| Supply chain | Lockfiles; SHA-pinned GitHub Actions; `cargo deny` (licenses, RustSec advisories, sources) and `npm audit` in CI; releases built only in CI as drafts. Planned: Windows code signing, SBOM |
 
 ### Future integration path
 
@@ -173,7 +176,8 @@ The versioned exchange payloads ([05](../specs/05-import-export-exchange.md#exch
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Heuristic quality vs CP-SAT | Weaker schedules on the web | Compare-solvers mode; benchmark scenarios in CI; desktop Auto picks CP-SAT |
-| Rust SQLite on wasm32 is newer | Web persistence delays | Spike first; fallback to official SQLite-WASM from TypeScript using the same SQL migrations |
+| Two store implementations (Rust desktop, TypeScript web) | Behavior drift between platforms | Shared SQL migrations and `WorkspaceStore` contract; planned cross-store conformance test ([ADR-0015](adr/0015-web-store-and-delivery-dependencies.md)) |
+| `chrono` / `chrono-tz` declared unmaintained (RUSTSEC-2026-0543/0555) | No security fixes for date handling | Acknowledged in `deny.toml`; evaluate migrating to `jiff` |
 | Browser storage eviction | Data loss on the web | `navigator.storage.persist()`, backup reminders, easy download |
 | CP-SAT packaging for Windows and Linux | Release complexity | Build once in CI and pin the version; the heuristic keeps everything working without it |
 | HeroUI / React churn | Upgrade cost | Design-system wrapper; pinned versions; Storybook visual checks |

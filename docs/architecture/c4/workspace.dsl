@@ -24,7 +24,9 @@ workspace "Staff Scheduler" "Free, open-source, local-first workforce scheduling
                 designSystem = component "Design System" "Wrappers over HeroUI; the only place screens get components from." "React, HeroUI"
                 theme = component "Theme Engine" "Design tokens, light/dark/system, brand packs, contrast checks." "Tailwind CSS v4, CSS variables"
                 engineClient = component "Engine Client" "Typed API (generated TS types); worker or Tauri transport." "TypeScript, Comlink"
-                platform = component "Platform Adapter" "Web: OPFS/SQLite-WASM, downloads. Desktop: Tauri invoke + native dialogs." "TypeScript"
+                platform = component "Platform Adapter" "Web: downloads, file picker. Desktop: Tauri invoke (dialogs run in Rust)." "TypeScript"
+                webStore = component "Web Workspace Store" "Workspace repository in a worker; same SQL migrations and row shapes as scheduler-store (ADR-0015)." "TypeScript, @sqlite.org/sqlite-wasm, OPFS SAH pool"
+                serviceWorker = component "Service Worker" "Precaches the app's static build for offline use; offers updates. Never sees workspace data." "JavaScript (generated at build)"
             }
 
             workers = container "Engine Workers" "Rust engine compiled to WASM; one worker per candidate solve." "Rust → WebAssembly, Web Workers" "Worker" {
@@ -73,7 +75,9 @@ workspace "Staff Scheduler" "Free, open-source, local-first workforce scheduling
         ss.web.screens -> ss.web.platform "Open/save workspace, files"
         ss.web.engineClient -> ss.workers.wasmApi "Calls (web, and desktop fallback)" "Comlink"
         ss.web.engineClient -> ss.desktop.commands "Calls (desktop native path)" "Tauri invoke"
-        ss.web.platform -> ss.workspaceDb "Persists (web)" "SQLite-WASM/OPFS"
+        ss.web.screens -> ss.web.webStore "Loads/saves departments, schedules, audit (web)" "Comlink"
+        ss.web.webStore -> ss.workspaceDb "Persists (web)" "SQLite-WASM/OPFS"
+        statichost -> ss.web.serviceWorker "Delivers app files cached by" "HTTPS"
         ss.web.platform -> ss.desktop.commands "File + workspace ops (desktop)" "Tauri invoke"
 
         # Engine components

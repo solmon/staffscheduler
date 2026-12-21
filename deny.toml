@@ -1,0 +1,41 @@
+# Dependency policy (NFR-OPS-006, ADR-0014): permissive, MIT-compatible licenses only;
+# no known-vulnerable crates; crates only from crates.io. Run: cargo deny --all-features check
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisory database. Unmaintained crates deep in the Tauri/GTK tree are reported
+# as warnings by default; vulnerabilities fail the build.
+yanked = "deny"
+ignore = [
+  # chrono / chrono-tz declared unmaintained (no vulnerability). Used for all calendar and
+  # time-zone math. Migration to `jiff` is tracked as a follow-up; remove these entries then.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; jiff migration pending maintainer decision" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; jiff migration pending maintainer decision" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "Zlib",
+  "0BSD",
+  "Unicode-3.0",
+  # Weak, file-level copyleft used by a few Tauri/WebView dependencies (e.g. cssparser,
+  # selectors). Compatible with distributing an MIT app; we don't modify those files.
+  "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
