@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Free, local-first staff scheduler. Your data never leaves your device." />
+    <!-- Strict CSP: no remote resources, no data egress (NFR-SEC-001). -->
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Staff Scheduler</title>
+    <!-- Applies the saved theme before first paint (external file to satisfy the CSP). -->
+    <script src="./theme-init.js"></script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

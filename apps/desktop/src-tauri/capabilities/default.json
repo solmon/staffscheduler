@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least privilege: only the app's own commands. No shell, no general filesystem access (NFR-SEC-007).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

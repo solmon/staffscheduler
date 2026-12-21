@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Staff Scheduler",
+  "version": "0.1.0",
+  "identifier": "io.github.solmon.staffscheduler",
+  "build": {
+    "beforeDevCommand": "npm run dev -w apps/web",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build -w apps/web",
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      { "title": "Staff Scheduler", "width": 1280, "height": 820, "minWidth": 960, "minHeight": 640 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis", "appimage", "deb"],
+    "icon": ["icons/icon.png"]
+  }
+}
