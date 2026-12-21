@@ -1,13 +1,19 @@
-//! Google OR-Tools CP-SAT backend (feature `cpsat`, desktop only). Not yet compiled against a
-//! real OR-Tools install — treat as a sketch until CI builds it.
+//! Google OR-Tools CP-SAT backend (feature `cpsat`, desktop only).
 //!
-//! Model: one boolean per eligible (staff, shift) pair; maximize total coverage subject to the
-//! hard rules in the crate docs.
+//! NOT YET COMPILED: OR-Tools isn't installed on the development machine and CI doesn't build
+//! this feature yet. Treat as a sketch until a CI job compiles and tests it.
+//!
+//! Model: one boolean per (demand, eligible employee). Hard: fill ≤ target, effort per person per
+//! shift ≤ 100%, non-combinable jobs alone, no overlapping or too-close shifts (MinRest from the
+//! effective rules). Objective: priority-weighted coverage. The result is then polished by the
+//! shared local search, which also enforces every other rule through the evaluator, and finally
+//! re-checked like every backend.
 
-use crate::{Capabilities, Platform, SolveError, Solver};
+use crate::state::State;
+use crate::{Capabilities, Platform, SolveEnv, SolveError, SolveOutput, SolveRequest, Solver};
 use cp_sat::builder::{BoolVar, CpModelBuilder, LinearExpr};
 use cp_sat::proto::CpSolverStatus;
-use scheduler_core::{Assignment, Problem, Schedule};
+use scheduler_rules::{unfilled_weight, Context, RuleKind};
 use std::collections::HashMap;
 
 #[derive(Debug, Default, Clone)]
@@ -18,6 +24,7 @@ impl Solver for CpSatSolver {
         Capabilities {
             id: "cpsat".into(),
             name: "OR-Tools CP-SAT".into(),
+            description: "Exact coverage model solved by OR-Tools, then polished by local search. Desktop only.".into(),
             platforms: vec![Platform::Desktop],
             proves_optimality: true,
             supports_repair: true,
@@ -25,62 +32,127 @@ impl Solver for CpSatSolver {
         }
     }
 
-    fn solve(&self, problem: &Problem) -> Result<Schedule, SolveError> {
+    fn solve(
+        &self,
+        ctx: &Context,
+        req: &SolveRequest,
+        env: &mut SolveEnv,
+    ) -> Result<SolveOutput, SolveError> {
         let mut model = CpModelBuilder::default();
-        let mut vars: Vec<(Assignment, BoolVar)> = Vec::new();
-        for shift in &problem.shifts {
-            for person in problem.staff.iter().filter(|p| p.can_work(shift)) {
-                let a = Assignment {
-                    shift_id: shift.id,
-                    staff_id: person.id,
-                };
-                vars.push((a, model.new_bool_var()));
+        let mut vars: Vec<(usize, u32, BoolVar)> = Vec::new();
+        for (d, el) in ctx.eligible.iter().enumerate() {
+            if req.open.as_ref().is_some_and(|o| !o[d]) {
+                continue;
+            }
+            for &e in el {
+                vars.push((d, e, model.new_bool_var()));
             }
         }
-
-        let sum = |vs: &[BoolVar]| vs.iter().map(|v| (1, v.clone())).collect::<LinearExpr>();
-
-        let mut by_shift: HashMap<_, Vec<BoolVar>> = HashMap::new();
-        let mut by_staff: HashMap<_, Vec<BoolVar>> = HashMap::new();
-        let mut by_staff_day: HashMap<_, Vec<BoolVar>> = HashMap::new();
-        let dates: HashMap<_, _> = problem.shifts.iter().map(|s| (s.id, s.date)).collect();
-        for (a, v) in &vars {
-            by_shift.entry(a.shift_id).or_default().push(v.clone());
-            by_staff.entry(a.staff_id).or_default().push(v.clone());
-            by_staff_day
-                .entry((a.staff_id, dates[&a.shift_id]))
+        let mut by_demand: HashMap<usize, Vec<BoolVar>> = HashMap::new();
+        let mut by_emp_shift: HashMap<(u32, u32), Vec<(usize, BoolVar)>> = HashMap::new();
+        for (d, e, v) in &vars {
+            by_demand.entry(*d).or_default().push(v.clone());
+            by_emp_shift
+                .entry((*e, ctx.demand[*d].shift.0))
                 .or_default()
-                .push(v.clone());
+                .push((*d, v.clone()));
         }
-
-        for shift in &problem.shifts {
-            if let Some(vs) = by_shift.get(&shift.id) {
-                model.add_le(sum(vs), shift.headcount as i64);
+        for (d, vs) in &by_demand {
+            model.add_le(
+                vs.iter().map(|v| (1, v.clone())).collect::<LinearExpr>(),
+                ctx.demand[*d].target_slots as i64,
+            );
+        }
+        // Per person per shift: effort ≤ 100 and non-combinable jobs alone; `works` indicator.
+        let mut works: HashMap<(u32, u32), BoolVar> = HashMap::new();
+        for ((e, sh), vs) in &by_emp_shift {
+            model.add_le(
+                vs.iter()
+                    .map(|(d, v)| (ctx.demand[*d].effort_pct as i64, v.clone()))
+                    .collect::<LinearExpr>(),
+                100,
+            );
+            for (d, v) in vs {
+                if !ctx.data.jobs[ctx.demand[*d].job.0 as usize].combinable {
+                    let others: LinearExpr = vs
+                        .iter()
+                        .filter(|(d2, _)| d2 != d)
+                        .map(|(_, v2)| (1, v2.clone()))
+                        .collect();
+                    // v ⇒ no other job on this shift: others + n·v ≤ n
+                    let n = vs.len() as i64;
+                    model.add_le(others + LinearExpr::from((n, v.clone())), n);
+                }
+            }
+            let w = model.new_bool_var();
+            for (_, v) in vs {
+                model.add_le(
+                    LinearExpr::from((1, v.clone())) - LinearExpr::from((1, w.clone())),
+                    0,
+                );
+            }
+            works.insert((*e, *sh), w);
+        }
+        // Rest / overlap between shift pairs per person.
+        for (emp, rules) in ctx.emp_rules.iter().enumerate() {
+            let rest_min = rules
+                .iter()
+                .filter_map(|&r| match ctx.rules[r].kind {
+                    RuleKind::MinRest { hours }
+                        if ctx.rules[r].severity == scheduler_rules::Severity::Hard =>
+                    {
+                        Some((hours * 60.0) as i64)
+                    }
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            let mine: Vec<(u32, &BoolVar)> = works
+                .iter()
+                .filter(|((e, _), _)| *e as usize == emp)
+                .map(|((_, s), w)| (*s, w))
+                .collect();
+            for (i, (sa, wa)) in mine.iter().enumerate() {
+                for (sb, wb) in &mine[i + 1..] {
+                    let (a, b) = (&ctx.shifts[*sa as usize], &ctx.shifts[*sb as usize]);
+                    let (first, second) = if a.start <= b.start { (a, b) } else { (b, a) };
+                    if second.start - first.end < rest_min || first.overlaps(second) {
+                        model.add_at_most_one([(*wa).clone(), (*wb).clone()]);
+                    }
+                }
             }
         }
-        for person in &problem.staff {
-            if let Some(vs) = by_staff.get(&person.id) {
-                model.add_le(sum(vs), person.max_shifts as i64);
-            }
-        }
-        for vs in by_staff_day.values() {
-            model.add_at_most_one(vs.iter().cloned());
-        }
-
-        let all: Vec<_> = vars.iter().map(|(_, v)| v.clone()).collect();
-        model.maximize(sum(&all));
-
+        let objective: LinearExpr = vars
+            .iter()
+            .map(|(d, _, v)| {
+                (
+                    (unfilled_weight(ctx.demand[*d].priority) * 10.0) as i64,
+                    v.clone(),
+                )
+            })
+            .collect();
+        model.maximize(objective);
         let response = model.solve();
         match response.status() {
-            CpSolverStatus::Optimal | CpSolverStatus::Feasible => {
-                let assignments = vars
-                    .into_iter()
-                    .filter(|(_, v)| v.solution_value(&response))
-                    .map(|(a, _)| a)
-                    .collect();
-                Ok(Schedule::from_assignments(problem, assignments))
-            }
-            status => Err(SolveError::Infeasible(format!("{status:?}"))),
+            CpSolverStatus::Optimal | CpSolverStatus::Feasible => {}
+            status => return Err(SolveError::Infeasible(format!("{status:?}"))),
         }
+        let mut st: State = req.state(ctx);
+        for (d, e, v) in &vars {
+            if v.solution_value(&response) && !st.has(*d, *e) {
+                st.add(*d, *e);
+            }
+        }
+        st.strip_hard();
+        let start = st.to_schedule(req.source);
+        // Polish with the shared local search from the CP-SAT start.
+        let polish = SolveRequest {
+            start: Some(&start),
+            avoid: req.avoid.clone(),
+            keep: req.keep,
+            open: req.open.clone(),
+            ..*req
+        };
+        crate::HeuristicSolver::default().solve(ctx, &polish, env)
     }
 }

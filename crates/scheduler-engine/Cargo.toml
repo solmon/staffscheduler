@@ -11,10 +11,12 @@ publish.workspace = true
 default = []
 # Native only: requires OR-Tools (C++ library + headers) on the build host. See README.
 cpsat = ["dep:cp_sat"]
-wasm = ["scheduler-core/wasm", "dep:tsify", "dep:wasm-bindgen"]
+wasm = ["scheduler-core/wasm", "scheduler-rules/wasm", "scheduler-scoring/wasm", "dep:tsify", "dep:wasm-bindgen"]
 
 [dependencies]
 scheduler-core.workspace = true
+scheduler-rules.workspace = true
+scheduler-scoring.workspace = true
 serde.workspace = true
 chrono.workspace = true
 thiserror.workspace = true

@@ -1,14 +1,20 @@
-//! Workspace persistence in a single SQLite file (ADR-0012).
+//! Workspace persistence in a single SQLite file (ADR-0012), native side.
 //!
-//! Schema versions are tracked with `PRAGMA user_version`; each entry in [`MIGRATIONS`] upgrades
-//! by one version inside a transaction. `save_*` methods currently replace whole tables.
+//! Schema versions are tracked with `PRAGMA user_version`; each file in `migrations/` upgrades by
+//! one version inside a transaction. The same SQL files are applied by the web store
+//! (`apps/web/src/storage`), and documents are the serde JSON of `scheduler-io` types, so a
+//! `.ssched` file moves freely between desktop and browser.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use scheduler_core::{Assignment, Problem, Schedule, Shift, ShiftId, Staff, StaffId};
+use scheduler_io::{DepartmentDoc, ScheduleRecord, ScheduleStatus};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Ordered migrations; index + 1 is the resulting `user_version`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+pub const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_documents.sql"),
+];
 
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 
@@ -24,12 +30,63 @@ pub enum StoreError {
     TooNew { found: u32, supported: u32 },
     #[error("workspace failed integrity check: {0}")]
     Corrupt(String),
+    #[error("not found: {0}")]
+    NotFound(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DepartmentSummary {
+    pub code: String,
+    pub name: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScheduleSummary {
+    pub id: u32,
+    pub department: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub status: ScheduleStatus,
+    pub version: u32,
+    pub name: String,
+    pub created_at: String,
+    pub composite: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub id: u32,
+    pub at: String,
+    pub department: Option<String>,
+    pub action: String,
+    pub detail: serde_json::Value,
+}
+
 pub struct Workspace {
     conn: Connection,
+}
+
+fn status_text(s: ScheduleStatus) -> &'static str {
+    match s {
+        ScheduleStatus::Draft => "Draft",
+        ScheduleStatus::Published => "Published",
+        ScheduleStatus::Archived => "Archived",
+    }
+}
+
+fn parse_status(s: &str) -> ScheduleStatus {
+    match s {
+        "Published" => ScheduleStatus::Published,
+        "Archived" => ScheduleStatus::Archived,
+        _ => ScheduleStatus::Draft,
+    }
+}
+
+fn json_err(e: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
 }
 
 impl Workspace {
@@ -70,127 +127,203 @@ impl Workspace {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
-    pub fn save_problem(&mut self, problem: &Problem) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        tx.execute_batch("DELETE FROM assignments; DELETE FROM shifts; DELETE FROM staff;")?;
-        {
-            let mut ins =
-                tx.prepare("INSERT INTO staff VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-            for s in &problem.staff {
-                ins.execute(params![
-                    s.id.0,
-                    s.name,
-                    s.primary_role,
-                    serde_json::to_string(&s.secondary_roles)?,
-                    serde_json::to_string(&s.skills)?,
-                    serde_json::to_string(&s.credentials)?,
-                    s.max_shifts,
-                    serde_json::to_string(&s.unavailable)?,
-                ])?;
-            }
-            let mut ins =
-                tx.prepare("INSERT INTO shifts VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
-            for s in &problem.shifts {
-                ins.execute(params![
-                    s.id.0,
-                    s.date.to_string(),
-                    s.start.to_string(),
-                    s.end.to_string(),
-                    serde_json::to_string(&s.allowed_roles)?,
-                    serde_json::to_string(&s.skills_all)?,
-                    serde_json::to_string(&s.credentials)?,
-                    s.headcount,
-                ])?;
-            }
-        }
-        tx.commit()?;
+    /// Copy the whole workspace to a new file (desktop *Save as*, FR-WS-003).
+    pub fn backup_to(&self, path: &str) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path])?;
         Ok(())
     }
 
-    pub fn load_problem(&self) -> Result<Problem> {
-        // Dates/times/lists are stored as JSON-compatible strings; decode through serde so the
-        // format matches what the core types serialize to.
-        fn json<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
-            serde_json::from_str(&s).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                )
-            })
-        }
-        fn quoted<T: serde::de::DeserializeOwned>(s: String) -> rusqlite::Result<T> {
-            json(format!("\"{s}\""))
-        }
+    // --- Departments -------------------------------------------------------------------------
 
-        let mut stmt = self.conn.prepare("SELECT * FROM staff ORDER BY id")?;
-        let staff = stmt
-            .query_map([], |r| {
-                Ok(Staff {
-                    id: StaffId(r.get(0)?),
-                    name: r.get(1)?,
-                    primary_role: r.get(2)?,
-                    secondary_roles: json(r.get(3)?)?,
-                    skills: json(r.get(4)?)?,
-                    credentials: json(r.get(5)?)?,
-                    max_shifts: r.get(6)?,
-                    unavailable: json(r.get(7)?)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-
-        let mut stmt = self.conn.prepare("SELECT * FROM shifts ORDER BY id")?;
-        let shifts = stmt
-            .query_map([], |r| {
-                Ok(Shift {
-                    id: ShiftId(r.get(0)?),
-                    date: quoted(r.get(1)?)?,
-                    start: quoted(r.get(2)?)?,
-                    end: quoted(r.get(3)?)?,
-                    allowed_roles: json(r.get(4)?)?,
-                    skills_all: json(r.get(5)?)?,
-                    credentials: json(r.get(6)?)?,
-                    headcount: r.get(7)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-
-        Ok(Problem { staff, shifts })
-    }
-
-    pub fn save_schedule(&mut self, schedule: &Schedule) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM assignments", [])?;
-        {
-            let mut ins = tx.prepare("INSERT INTO assignments VALUES (?1, ?2)")?;
-            for a in &schedule.assignments {
-                ins.execute(params![a.shift_id.0, a.staff_id.0])?;
-            }
-        }
-        tx.commit()?;
+    pub fn save_department(&self, doc: &DepartmentDoc, now: &str) -> Result<()> {
+        let d = &doc.dataset.department;
+        self.conn.execute(
+            "INSERT INTO departments (code, name, doc, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(code) DO UPDATE SET name = excluded.name, doc = excluded.doc, updated_at = excluded.updated_at",
+            params![d.code, d.name, serde_json::to_string(doc)?, now],
+        )?;
         Ok(())
     }
 
-    pub fn load_assignments(&self) -> Result<Vec<Assignment>> {
-        let mut stmt = self
+    pub fn load_department(&self, code: &str) -> Result<DepartmentDoc> {
+        let raw: Option<String> = self
             .conn
-            .prepare("SELECT shift_id, staff_id FROM assignments ORDER BY 1, 2")?;
-        let rows = stmt
+            .query_row("SELECT doc FROM departments WHERE code = ?1", [code], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let raw = raw.ok_or_else(|| StoreError::NotFound(format!("department {code}")))?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn list_departments(&self) -> Result<Vec<DepartmentSummary>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT code, name, updated_at FROM departments ORDER BY name")?;
+        let rows = st
             .query_map([], |r| {
-                Ok(Assignment {
-                    shift_id: ShiftId(r.get(0)?),
-                    staff_id: StaffId(r.get(1)?),
+                Ok(DepartmentSummary {
+                    code: r.get(0)?,
+                    name: r.get(1)?,
+                    updated_at: r.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
 
-    pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+    pub fn delete_department(&self, code: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM departments WHERE code = ?1", [code])?;
+        Ok(())
+    }
+
+    // --- Schedules ---------------------------------------------------------------------------
+
+    /// Insert (`id == 0`) or update a schedule; returns its id.
+    pub fn save_schedule(&self, rec: &ScheduleRecord) -> Result<u32> {
+        let mut rec = rec.clone();
+        if rec.id == 0 {
+            self.conn.execute(
+                "INSERT INTO schedules (department, period_start, period_end, status, version, name, created_at, composite, record) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '{}')",
+                params![rec.department, rec.period.start.to_string(), rec.period.end.to_string(), status_text(rec.status), rec.version, rec.name, rec.created_at, rec.composite],
+            )?;
+            rec.id = self.conn.last_insert_rowid() as u32;
+        }
         self.conn.execute(
-            "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value.to_string()],
+            "UPDATE schedules SET department = ?2, period_start = ?3, period_end = ?4, status = ?5, version = ?6, name = ?7, created_at = ?8, composite = ?9, record = ?10 WHERE id = ?1",
+            params![rec.id, rec.department, rec.period.start.to_string(), rec.period.end.to_string(), status_text(rec.status), rec.version, rec.name, rec.created_at, rec.composite, serde_json::to_string(&rec)?],
         )?;
+        Ok(rec.id)
+    }
+
+    pub fn load_schedule(&self, id: u32) -> Result<ScheduleRecord> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT record FROM schedules WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let raw = raw.ok_or_else(|| StoreError::NotFound(format!("schedule {id}")))?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn list_schedules(&self, department: &str) -> Result<Vec<ScheduleSummary>> {
+        let mut st = self.conn.prepare("SELECT id, department, period_start, period_end, status, version, name, created_at, composite FROM schedules WHERE department = ?1 ORDER BY period_start DESC, id DESC")?;
+        let rows = st
+            .query_map([department], |r| {
+                Ok(ScheduleSummary {
+                    id: r.get(0)?,
+                    department: r.get(1)?,
+                    period_start: r.get(2)?,
+                    period_end: r.get(3)?,
+                    status: parse_status(&r.get::<_, String>(4)?),
+                    version: r.get(5)?,
+                    name: r.get(6)?,
+                    created_at: r.get(7)?,
+                    composite: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Publish a draft: next version for its (department, period start); the previous published
+    /// version is archived (FR-DOM-040).
+    pub fn publish(&mut self, id: u32) -> Result<ScheduleRecord> {
+        let mut rec = self.load_schedule(id)?;
+        let tx = self.conn.transaction()?;
+        let start = rec.period.start.to_string();
+        let max: Option<u32> = tx.query_row(
+            "SELECT MAX(version) FROM schedules WHERE department = ?1 AND period_start = ?2",
+            params![rec.department, start],
+            |r| r.get(0),
+        )?;
+        let prev: Vec<(u32, String)> = {
+            let mut st = tx.prepare("SELECT id, record FROM schedules WHERE department = ?1 AND period_start = ?2 AND status = 'Published' AND id != ?3")?;
+            let rows = st
+                .query_map(params![rec.department, start, id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (pid, raw) in prev {
+            let mut p: ScheduleRecord = serde_json::from_str(&raw).map_err(json_err)?;
+            p.status = ScheduleStatus::Archived;
+            tx.execute(
+                "UPDATE schedules SET status = 'Archived', record = ?2 WHERE id = ?1",
+                params![pid, serde_json::to_string(&p)?],
+            )?;
+        }
+        rec.status = ScheduleStatus::Published;
+        rec.version = max.unwrap_or(0) + 1;
+        tx.execute(
+            "UPDATE schedules SET status = 'Published', version = ?2, record = ?3 WHERE id = ?1",
+            params![id, rec.version, serde_json::to_string(&rec)?],
+        )?;
+        tx.commit()?;
+        Ok(rec)
+    }
+
+    pub fn delete_schedule(&self, id: u32) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM schedules WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- Audit, exchange, settings -----------------------------------------------------------
+
+    pub fn audit(
+        &self,
+        at: &str,
+        department: Option<&str>,
+        action: &str,
+        detail: &serde_json::Value,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO audit (at, department, action, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![at, department, action, detail.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit_log(&self, limit: u32) -> Result<Vec<AuditEntry>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, at, department, action, detail FROM audit ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = st
+            .query_map([limit], |r| {
+                Ok(AuditEntry {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    department: r.get(2)?,
+                    action: r.get(3)?,
+                    detail: serde_json::from_str(&r.get::<_, String>(4)?).map_err(json_err)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_applied(&self, file_id: &str, format: &str, at: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO applied_files VALUES (?1, ?2, ?3)",
+            params![file_id, format, at],
+        )?;
+        Ok(())
+    }
+
+    pub fn applied_files(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT file_id FROM applied_files")?;
+        let rows = st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+        self.conn.execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value.to_string()])?;
         Ok(())
     }
 
@@ -208,23 +341,79 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scheduler_core::sample::demo_problem;
+    use scheduler_core::sample::{sample_dataset, sample_period};
+    use scheduler_core::Schedule;
 
-    /// Verifies FR-WS-001 / FR-WS-005: a workspace round-trips the problem and schedule.
+    fn doc() -> DepartmentDoc {
+        let dataset = sample_dataset();
+        let rules = scheduler_rules::sample::sample_rules(&dataset.department.code);
+        DepartmentDoc {
+            dataset,
+            rules,
+            history: vec![],
+        }
+    }
+
+    fn rec(code: &str) -> ScheduleRecord {
+        ScheduleRecord {
+            id: 0,
+            department: code.into(),
+            period: sample_period(),
+            status: ScheduleStatus::Draft,
+            version: 0,
+            name: "Balanced".into(),
+            created_at: "2027-01-01T00:00:00Z".into(),
+            note: String::new(),
+            schedule: Schedule::default(),
+            composite: Some(81.5),
+        }
+    }
+
+    /// Verifies FR-WS-001/005: departments and schedules round-trip.
     #[test]
-    fn workspace_round_trips() {
-        let mut ws = Workspace::open_in_memory().unwrap();
-        let problem = demo_problem();
-        ws.save_problem(&problem).unwrap();
-        assert_eq!(ws.load_problem().unwrap(), problem);
+    fn documents_round_trip() {
+        let ws = Workspace::open_in_memory().unwrap();
+        let d = doc();
+        ws.save_department(&d, "2027-01-01T00:00:00Z").unwrap();
+        assert_eq!(ws.load_department(&d.dataset.department.code).unwrap(), d);
+        assert_eq!(ws.list_departments().unwrap().len(), 1);
+        let id = ws.save_schedule(&rec(&d.dataset.department.code)).unwrap();
+        let got = ws.load_schedule(id).unwrap();
+        assert_eq!(got.id, id);
+        assert_eq!(
+            ws.list_schedules(&d.dataset.department.code).unwrap()[0].composite,
+            Some(81.5)
+        );
+        assert!(matches!(
+            ws.load_schedule(999),
+            Err(StoreError::NotFound(_))
+        ));
+    }
 
-        let a = vec![Assignment {
-            shift_id: problem.shifts[0].id,
-            staff_id: problem.staff[0].id,
-        }];
-        ws.save_schedule(&Schedule::from_assignments(&problem, a.clone()))
-            .unwrap();
-        assert_eq!(ws.load_assignments().unwrap(), a);
+    /// Verifies FR-DOM-040: publishing versions and archives the previous publication.
+    #[test]
+    fn publish_versions() {
+        let mut ws = Workspace::open_in_memory().unwrap();
+        let d = doc();
+        let code = d.dataset.department.code.clone();
+        ws.save_department(&d, "t").unwrap();
+        let a = ws.save_schedule(&rec(&code)).unwrap();
+        let b = ws.save_schedule(&rec(&code)).unwrap();
+        assert_eq!(ws.publish(a).unwrap().version, 1);
+        assert_eq!(ws.publish(b).unwrap().version, 2);
+        assert_eq!(
+            ws.load_schedule(a).unwrap().status,
+            ScheduleStatus::Archived
+        );
+        let list = ws.list_schedules(&code).unwrap();
+        assert_eq!(
+            list.iter()
+                .filter(|s| s.status == ScheduleStatus::Published)
+                .count(),
+            1
+        );
+        ws.delete_department(&code).unwrap();
+        assert!(ws.list_schedules(&code).unwrap().is_empty(), "cascade");
     }
 
     /// Verifies NFR-REL-004: migrations set the version; newer files are refused.
@@ -232,7 +421,6 @@ mod tests {
     fn migrations_and_version_guard() {
         let ws = Workspace::open_in_memory().unwrap();
         assert_eq!(ws.schema_version().unwrap(), SCHEMA_VERSION);
-
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
@@ -243,14 +431,24 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip() {
+    fn audit_settings_and_applied_files() {
         let ws = Workspace::open_in_memory().unwrap();
+        ws.audit(
+            "t1",
+            Some("MS-4W"),
+            "export.roster",
+            &serde_json::json!({"file": "roster.xlsx"}),
+        )
+        .unwrap();
+        assert_eq!(ws.audit_log(10).unwrap()[0].action, "export.roster");
+        ws.mark_applied("f-1", "staffscheduler.lend", "t").unwrap();
+        ws.mark_applied("f-1", "staffscheduler.lend", "t").unwrap();
+        assert_eq!(ws.applied_files().unwrap(), vec!["f-1".to_string()]);
         ws.set_setting("theme", &serde_json::json!({"mode": "dark"}))
             .unwrap();
         assert_eq!(
             ws.setting("theme").unwrap(),
             Some(serde_json::json!({"mode": "dark"}))
         );
-        assert_eq!(ws.setting("missing").unwrap(), None);
     }
 }

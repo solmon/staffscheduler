@@ -2,7 +2,10 @@
 resolver = "2"
 members = [
     "crates/scheduler-core",
+    "crates/scheduler-rules",
+    "crates/scheduler-scoring",
     "crates/scheduler-engine",
+    "crates/scheduler-io",
     "crates/scheduler-store",
     "crates/scheduler-wasm",
     "apps/desktop/src-tauri",
@@ -11,7 +14,10 @@ members = [
 # `cargo build -p staffscheduler-desktop` or `npm run desktop:dev`.
 default-members = [
     "crates/scheduler-core",
+    "crates/scheduler-rules",
+    "crates/scheduler-scoring",
     "crates/scheduler-engine",
+    "crates/scheduler-io",
     "crates/scheduler-store",
     "crates/scheduler-wasm",
 ]
@@ -25,12 +31,16 @@ publish = false
 
 [workspace.dependencies]
 scheduler-core = { path = "crates/scheduler-core" }
+scheduler-rules = { path = "crates/scheduler-rules" }
+scheduler-scoring = { path = "crates/scheduler-scoring" }
+scheduler-io = { path = "crates/scheduler-io" }
 scheduler-engine = { path = "crates/scheduler-engine" }
 scheduler-store = { path = "crates/scheduler-store" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+chrono-tz = { version = "0.10", default-features = false }
 thiserror = "2"
 anyhow = "1"
 
@@ -38,13 +48,20 @@ anyhow = "1"
 tsify = { version = "0.5", default-features = false, features = ["js"] }
 wasm-bindgen = "0.2"
 serde-wasm-bindgen = "0.6"
+js-sys = "0.3"
 console_error_panic_hook = "0.1"
+
+# Excel/exchange IO (wasm-safe).
+calamine = { version = "0.40", default-features = false }
+rust_xlsxwriter = { version = "0.106", default-features = false }
+sha2 = "0.10"
 
 rusqlite = { version = "0.44", features = ["bundled"] }
 cp_sat = "0.4"
 
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 
 [profile.release]
 lto = "thin"

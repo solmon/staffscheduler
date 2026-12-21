@@ -1,0 +1,24 @@
+[package]
+name = "scheduler-io"
+description = "Excel template/import/export, iCalendar export and exchange files. wasm-safe (bytes in, bytes out)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+wasm = ["scheduler-core/wasm", "scheduler-rules/wasm", "dep:tsify", "dep:wasm-bindgen"]
+
+[dependencies]
+scheduler-core.workspace = true
+scheduler-rules.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+calamine.workspace = true
+rust_xlsxwriter.workspace = true
+sha2.workspace = true
+tsify = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }

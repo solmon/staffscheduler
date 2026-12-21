@@ -16,8 +16,15 @@ tauri-build.workspace = true
 
 [dependencies]
 scheduler-core.workspace = true
+scheduler-rules.workspace = true
+scheduler-scoring.workspace = true
 scheduler-engine.workspace = true
+scheduler-io.workspace = true
 scheduler-store.workspace = true
 tauri.workspace = true
+# Used from Rust only (no JS permission): native open/save pickers for workspaces and exports.
+tauri-plugin-dialog.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
 anyhow.workspace = true
