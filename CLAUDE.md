@@ -31,26 +31,36 @@ cargo check -p scheduler-wasm --target wasm32-unknown-unknown   # shared crates 
 
 npm run desktop:dev           # Tauri dev. Needs WebKitGTK 4.1 + pkg-config on Linux (NOT installed here)
 cargo test -p scheduler-engine --features cpsat   # needs OR-Tools C++ installed (NOT installed here)
+cargo deny --all-features check                   # licenses/advisories/sources policy in deny.toml (CI gate)
+node scripts/size-budget.mjs apps/web/dist 3145728 # NFR-OPS-007 first-load budget (CI gate)
 ```
+
+CI lives in `.github/workflows/` (`ci.yml`, `pages.yml`, `release.yml`). Actions are pinned to commit SHAs. Keep that when you add steps.
 
 **Rebuild WASM after changing Rust** (`npm run build:wasm`). `packages/engine-wasm` is generated and gitignored, and its `.d.ts` file is the source of the frontend's engine types.
 
 ## Layout and how it fits together
 
 ```
-crates/scheduler-core     domain + the single eligibility check (role + skill levels + credentials)   wasm+native
-crates/scheduler-engine   Solver trait, capability descriptors, Registry ("auto"), greedy, checker,
-                          CP-SAT adapter behind feature `cpsat` (native only, never compiled yet)       wasm+native
+crates/scheduler-core     domain model, DST-aware calendar, the single eligibility check, sample data   wasm+native
+crates/scheduler-rules    typed rule catalog, scope resolution, evaluator (sink-based), checker        wasm+native
+crates/scheduler-scoring  scorecard metrics (spec 04), fairness, dominance, diff                        wasm+native
+crates/scheduler-engine   Solver trait, Registry ("auto"), greedy, heuristic (LAHC), run, repair,
+                          explain; CP-SAT adapter behind feature `cpsat` (native only, never compiled) wasm+native
+crates/scheduler-io       Excel/CSV import + preview, workbooks, roster, .ics, sealed exchange files   wasm+native
 crates/scheduler-store    SQLite workspace (.ssched): PRAGMA user_version migrations in migrations/*.sql native
 crates/scheduler-wasm     wasm-bindgen API; serde-wasm-bindgen + tsify types (unchecked_*_type attrs)   wasm
-apps/web                  React 19 + Vite + Tailwind v4 + HeroUI v3
-apps/desktop/src-tauri    Tauri 2 shell; commands mirror the WASM API (list_solvers, sample_problem, solve)
+apps/web                  React 19 + Vite + Tailwind v4 + HeroUI v3; src/app (state, shell), screens,
+                          storage (web store worker over @sqlite.org/sqlite-wasm), platform, engine
+apps/desktop/src-tauri    Tauri 2 shell; engine commands mirror the WASM API; ws_* commands wrap the store
 ```
 
-- **One engine interface, two transports.** `apps/web/src/engine/client.ts` uses a Comlink worker (`worker.ts`, which loads the WASM) on the web, and Tauri `invoke` on desktop. Platform detection lives **only** in `src/platform/`. When adding an engine call, add it in three places: `scheduler-wasm`, the desktop command, and `EngineClient`.
+- **One engine interface, two transports.** `apps/web/src/engine/client.ts` uses a Comlink worker (`worker.ts`, which loads the WASM) on the web, and Tauri `invoke` on desktop. Platform detection lives **only** in `src/platform/`. When adding an engine call, add it in four places: `scheduler-wasm`, the desktop command, `src/engine/api.ts` (`EngineApi`), and both transports (`worker.ts`, the native client in `client.ts`).
+- **Two workspace stores, one schema** ([ADR-0015](docs/architecture/adr/0015-web-store-and-delivery-dependencies.md), Proposed). Desktop uses `scheduler-store` (Rust). The web uses `apps/web/src/storage/sqlite-worker.ts`, which loads the **same** `crates/scheduler-store/migrations/*.sql`. Schema or store-behavior changes go in both, plus the `ws_*` commands and `src/storage/types.ts`.
+- **Option fields** are typed `T | undefined` by tsify, but the JSON-compatible serializer returns `null`. Send `undefined` from TypeScript and test with `== null`.
 - **No `tsify` `into_wasm_abi`.** It's deprecated because it leaks memory. Types derive `Tsify` for generated `.d.ts` only. Values cross the boundary through `serde_wasm_bindgen`, with `#[wasm_bindgen(unchecked_return_type = "…")]` and `unchecked_param_type` for typing.
 - **Eligibility is computed once**, in `Staff::eligibility` (returns `Ineligible` reason codes). Every backend and the checker must reuse it. Every backend's output is verified by `scheduler_engine::check`, and `every_backend_passes_checker_on_demo` loops over the registry.
-- **Scaffold scope:** one job per shift, no fractional effort, rule catalog or scoring crate yet (`scheduler-rules`, `scheduler-scoring` and `scheduler-io` are planned). The heuristic local-search backend isn't written yet, so greedy is the only backend in WASM builds.
+- **Not yet built:** the FR-IMP-003 error workbook (import errors are listed on screen), passphrase encryption, a cross-store conformance test, and Windows code signing. The desktop app and CP-SAT have never been compiled on this machine; CI compiles them.
 
 ## Frontend specifics
 

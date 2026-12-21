@@ -91,15 +91,34 @@ fn json_err(e: serde_json::Error) -> rusqlite::Error {
 
 impl Workspace {
     /// Open (or create) a workspace file, verify integrity and apply pending migrations.
+    /// Before upgrading an existing file, a copy is saved next to it as
+    /// `<file>.v<old>-<unix-seconds>.bak` (ADR-0012).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+        let path = path.as_ref();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let backup = move |v: u32| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(format!(".v{v}-{secs}.bak"));
+            name.to_string_lossy().into_owned()
+        };
+        Self::init_with_backup(Connection::open(path)?, Some(&backup))
     }
 
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    fn init(conn: Connection) -> Result<Self> {
+        Self::init_with_backup(conn, None)
+    }
+
+    fn init_with_backup(
+        mut conn: Connection,
+        backup: Option<&dyn Fn(u32) -> String>,
+    ) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if integrity != "ok" {
@@ -111,6 +130,9 @@ impl Workspace {
                 found: version,
                 supported: SCHEMA_VERSION,
             });
+        }
+        if let Some(target) = backup.filter(|_| version > 0 && version < SCHEMA_VERSION) {
+            conn.execute("VACUUM INTO ?1", [target(version)])?;
         }
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let tx = conn.transaction()?;
@@ -428,6 +450,39 @@ mod tests {
             Workspace::init(conn),
             Err(StoreError::TooNew { .. })
         ));
+    }
+
+    /// Verifies ADR-0012: upgrading an older file first saves a backup copy beside it.
+    #[test]
+    fn upgrade_backs_up_old_file() {
+        let dir = std::env::temp_dir().join(format!("ssched-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("old.ssched");
+        let _ = std::fs::remove_file(&file);
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let ws = Workspace::open(&file).unwrap();
+        assert_eq!(ws.schema_version().unwrap(), SCHEMA_VERSION);
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("old.ssched.v1-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let old = Connection::open(backups[0].path()).unwrap();
+        let v: u32 = old
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 1, "backup keeps the old schema");
+        drop(ws);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

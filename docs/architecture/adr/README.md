@@ -18,3 +18,4 @@ ADRs record significant, hard-to-reverse decisions, with the context and the alt
 | [0012](0012-sqlite-workspace-file.md) | SQLite workspace file for persistence on web and desktop | Accepted |
 | [0013](0013-theming-design-tokens-and-branding.md) | Theming through design tokens: light/dark mode and brand packs | Accepted |
 | [0014](0014-open-source-license.md) | Open-source license: MIT | Accepted |
+| [0015](0015-web-store-and-delivery-dependencies.md) | Web workspace store in TypeScript over official SQLite WASM; delivery dependencies | Proposed |

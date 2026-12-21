@@ -35,6 +35,15 @@ function need(): Database {
   return db;
 }
 
+/** Before upgrading, keep a copy in the pool (hidden from the list) — ADR-0012. */
+async function backupBeforeMigrate(d: Database, file: string) {
+  const version = Number(d.selectValue("PRAGMA user_version") ?? 0);
+  if (version === 0 || version >= migrations.length) return;
+  const p = await getPool();
+  await p.reserveMinimumCapacity(p.getFileCount() + 4);
+  d.exec({ sql: "VACUUM INTO ?", bind: [`${file}.v${version}-${Date.now()}.bak`] });
+}
+
 function init(d: Database) {
   d.exec("PRAGMA foreign_keys = ON");
   const integrity = d.selectValue("PRAGMA integrity_check");
@@ -65,6 +74,7 @@ const api = {
     db = undefined;
     const d = new p.OpfsSAHPoolDb(path(name));
     try {
+      await backupBeforeMigrate(d, path(name));
       init(d);
     } catch (e) {
       d.close();

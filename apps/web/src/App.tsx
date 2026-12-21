@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { Notice, ToastProvider } from "./design-system";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button, Notice, ToastProvider } from "./design-system";
+import { registerServiceWorker } from "./platform/sw";
 import { AppStateProvider, useApp, type Screen } from "./app/state";
 import { Shell } from "./app/Shell";
 import { StartScreen } from "./screens/StartScreen";
@@ -41,12 +42,27 @@ function Main() {
   );
 }
 
+/** "Update available" prompt from the service worker (NFR-OPS-005, web only). */
+function UpdatePrompt() {
+  const [apply, setApply] = useState<(() => void) | null>(null);
+  useEffect(() => registerServiceWorker((f) => setApply(() => f)), []);
+  if (!apply) return null;
+  return (
+    <div className="fixed bottom-4 left-4 z-50 w-80 max-w-[calc(100%-2rem)] shadow-lg">
+      <Notice tone="info" title="Update available" action={<><Button size="sm" variant="ghost" onPress={() => setApply(null)}>Later</Button><Button size="sm" onPress={apply}>Reload</Button></>}>
+        A new version has been downloaded. Your work is saved; reload to use it.
+      </Notice>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <ToastProvider>
       <AppStateProvider>
         <Main />
       </AppStateProvider>
+      <UpdatePrompt />
     </ToastProvider>
   );
 }
