@@ -540,3 +540,51 @@ pub fn check_commit_file(
         conflicts,
     })
 }
+
+// --- Rule editing ----------------------------------------------------------------------------
+
+/// Parse a rule kind from a catalog type id and `key=value;…` params (same format as Excel).
+#[wasm_bindgen(js_name = parseRuleKind, unchecked_return_type = "RuleKind")]
+pub fn parse_rule_kind(type_id: String, params: String) -> Result<JsValue, JsError> {
+    to_js(&scheduler_io::sheets::parse_kind(&type_id, &params).map_err(err)?)
+}
+
+/// Render a rule kind's params as `key=value;…`.
+#[wasm_bindgen(js_name = ruleParamsText)]
+pub fn rule_params_text(
+    #[wasm_bindgen(unchecked_param_type = "RuleKind")] kind: JsValue,
+) -> Result<String, JsError> {
+    Ok(scheduler_io::sheets::params_text(&from_js(kind)?))
+}
+
+/// Rule types with suggested parameters (rule editor "add rule").
+#[wasm_bindgen(js_name = ruleCatalog, unchecked_return_type = "RuleType[]")]
+pub fn rule_catalog() -> Result<JsValue, JsError> {
+    to_js(&scheduler_io::sheets::rule_catalog())
+}
+
+/// Rule ids in force for one employee after scope inheritance (FR-RUL-003).
+#[wasm_bindgen(js_name = effectiveRules)]
+pub fn effective_rules(
+    #[wasm_bindgen(unchecked_param_type = "DepartmentDoc")] doc: JsValue,
+    employee: u32,
+    on: String,
+) -> Result<Vec<String>, JsError> {
+    let doc: DepartmentDoc = from_js(doc)?;
+    let on: NaiveDate = on.parse().map_err(err)?;
+    let mut data = doc.dataset;
+    data.resolve_titles();
+    let Some(e) = data.employees.iter().find(|e| e.id == EmployeeId(employee)) else {
+        return Ok(vec![]);
+    };
+    let mut ids: Vec<String> = scheduler_rules::effective_rules(&doc.rules, e, &data, on)
+        .into_iter()
+        .map(|i| doc.rules[i].id.clone())
+        .collect();
+    ids.extend(
+        scheduler_rules::shift_rules(&doc.rules, &data, on)
+            .into_iter()
+            .map(|i| doc.rules[i].id.clone()),
+    );
+    Ok(ids)
+}

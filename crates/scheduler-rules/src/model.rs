@@ -204,6 +204,79 @@ fn window_ok(w: &Window) -> Result<(), ParamError> {
 }
 
 impl RuleKind {
+    /// One instance of every rule type with typical parameters, in catalog order. Used by
+    /// editors to offer "add rule" templates; values are suggestions, not policy.
+    pub fn catalog() -> Vec<RuleKind> {
+        use RuleKind::*;
+        let s = String::from;
+        vec![
+            SkillMix {
+                skill: s("SKILL"),
+                min_level: 2,
+                min_count: 1,
+            },
+            LevelPresence {
+                level: s("SENIOR"),
+                min_count: 1,
+            },
+            EmployeeTypeRestriction {
+                employee_type: s("PRN"),
+                forbidden_jobs: vec![],
+                forbidden_tags: vec![s("Night")],
+            },
+            MaxHours {
+                hours: 48.0,
+                window: Window::Week,
+            },
+            MinHours {
+                hours: 8.0,
+                window: Window::Week,
+            },
+            TargetHours {
+                tolerance_hours: 4.0,
+            },
+            MaxShifts {
+                count: 5,
+                window: Window::Week,
+            },
+            MinShifts {
+                count: 1,
+                window: Window::Week,
+            },
+            OvertimeThreshold {
+                hours_per_week: 40.0,
+            },
+            MinRest { hours: 10.0 },
+            MaxConsecutiveDays { days: 5 },
+            ForbiddenSequence {
+                from_tag: s("Night"),
+                to_tag: s("Day"),
+                within_hours: 24.0,
+            },
+            DaysOffAfterNights {
+                after_nights: 2,
+                days_off: 2,
+            },
+            MaxConsecutiveTag {
+                tag: s("Night"),
+                count: 3,
+            },
+            WeekendCap {
+                max_weekends: 2,
+                per_weeks: 4,
+            },
+            WeekendBalance,
+            NightBalance,
+            HolidayBalance,
+            HoursBalance,
+            HonorDayOff,
+            HonorShiftPreference,
+            PendingLeave,
+            PreferredSkills,
+            AvoidOverqualification { max_level_gap: 2 },
+        ]
+    }
+
     /// Catalog type id from spec 02.
     pub fn type_id(&self) -> &'static str {
         use RuleKind::*;

@@ -1,28 +1,52 @@
-import { CalendarClock, ShieldCheck } from "lucide-react";
-import { ThemeToggle } from "./design-system";
-import { platform } from "./platform";
-import { Dashboard } from "./screens/Dashboard";
+import type { ReactNode } from "react";
+import { Notice, ToastProvider } from "./design-system";
+import { AppStateProvider, useApp, type Screen } from "./app/state";
+import { Shell } from "./app/Shell";
+import { StartScreen } from "./screens/StartScreen";
+import { DashboardScreen } from "./screens/DashboardScreen";
+import { ScheduleScreen } from "./screens/schedule/ScheduleScreen";
+import { CompareScreen } from "./screens/CompareScreen";
+import { EmployeesScreen } from "./screens/EmployeesScreen";
+import { DemandScreen } from "./screens/DemandScreen";
+import { SkillsScreen } from "./screens/SkillsScreen";
+import { RulesScreen } from "./screens/RulesScreen";
+import { ImportExportScreen } from "./screens/ImportExportScreen";
+import { ExchangeScreen } from "./screens/ExchangeScreen";
+import { AuditScreen } from "./screens/AuditScreen";
+import { SettingsScreen } from "./screens/SettingsScreen";
+
+const SCREENS: Record<Screen, () => ReactNode> = {
+  dashboard: DashboardScreen,
+  schedule: ScheduleScreen,
+  compare: CompareScreen,
+  employees: EmployeesScreen,
+  demand: DemandScreen,
+  skills: SkillsScreen,
+  rules: RulesScreen,
+  io: ImportExportScreen,
+  exchange: ExchangeScreen,
+  audit: AuditScreen,
+  settings: SettingsScreen,
+};
+
+function Main() {
+  const app = useApp();
+  if (!app.workspace) return <StartScreen />;
+  const View = SCREENS[app.screen] ?? DashboardScreen;
+  return (
+    <Shell>
+      {app.error && <div className="mb-4"><Notice tone="danger" title="Something went wrong">{app.error}</Notice></div>}
+      <View />
+    </Shell>
+  );
+}
 
 export function App() {
   return (
-    <div className="min-h-dvh">
-      <header className="sticky top-0 z-10 border-b border-border bg-background/80 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-6 py-3">
-          <div aria-hidden className="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-brand-from to-brand-to text-white shadow-md">
-            <CalendarClock size={18} />
-          </div>
-          <span className="text-lg font-semibold tracking-tight">Staff Scheduler</span>
-          <span className="ml-2 hidden items-center gap-1 rounded-full bg-success-soft px-2.5 py-0.5 text-xs text-success-soft-foreground sm:inline-flex">
-            <ShieldCheck aria-hidden size={12} /> Local-only · {platform === "desktop" ? "Desktop" : "Browser"}
-          </span>
-          <div className="ml-auto">
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
-      <main>
-        <Dashboard />
-      </main>
-    </div>
+    <ToastProvider>
+      <AppStateProvider>
+        <Main />
+      </AppStateProvider>
+    </ToastProvider>
   );
 }

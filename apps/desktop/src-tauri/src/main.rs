@@ -437,6 +437,41 @@ fn check_commit_file(
     })
 }
 
+#[tauri::command]
+fn parse_rule_kind(type_id: String, params: String) -> R<scheduler_rules::RuleKind> {
+    scheduler_io::sheets::parse_kind(&type_id, &params)
+}
+
+#[tauri::command]
+fn rule_params_text(kind: scheduler_rules::RuleKind) -> String {
+    scheduler_io::sheets::params_text(&kind)
+}
+
+#[tauri::command]
+fn rule_catalog() -> Vec<scheduler_io::sheets::RuleType> {
+    scheduler_io::sheets::rule_catalog()
+}
+
+#[tauri::command]
+fn effective_rules(doc: DepartmentDoc, employee: u32, on: String) -> R<Vec<String>> {
+    let on: NaiveDate = on.parse().map_err(e)?;
+    let mut data = doc.dataset;
+    data.resolve_titles();
+    let Some(emp) = data.employees.iter().find(|x| x.id == EmployeeId(employee)) else {
+        return Ok(vec![]);
+    };
+    let mut ids: Vec<String> = scheduler_rules::effective_rules(&doc.rules, emp, &data, on)
+        .into_iter()
+        .map(|i| doc.rules[i].id.clone())
+        .collect();
+    ids.extend(
+        scheduler_rules::shift_rules(&doc.rules, &data, on)
+            .into_iter()
+            .map(|i| doc.rules[i].id.clone()),
+    );
+    Ok(ids)
+}
+
 // --- Workspace store (desktop: user-chosen .ssched file) --------------------------------------
 
 #[derive(Default)]
@@ -638,6 +673,10 @@ fn main() -> anyhow::Result<()> {
             rule_pack_file,
             commit_file,
             check_commit_file,
+            parse_rule_kind,
+            rule_params_text,
+            effective_rules,
+            rule_catalog,
             ws_create,
             ws_open,
             ws_open_path,

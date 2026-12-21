@@ -5,7 +5,39 @@ use crate::table::Table;
 use crate::text::*;
 use scheduler_core::PreferenceKind;
 use scheduler_rules::{Filter, Rule, RuleKind, Scope, Window};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+#[cfg(feature = "wasm")]
+use tsify::Tsify;
+
+/// A rule type offered by editors: catalog id, category and suggested parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(Tsify))]
+pub struct RuleType {
+    pub type_id: String,
+    pub name: String,
+    pub category: scheduler_rules::Category,
+    /// Evaluated per shift (coverage) rather than per employee.
+    pub shift_level: bool,
+    pub kind: RuleKind,
+    /// `key=value;…`, same format as the Rules sheet.
+    pub params: String,
+}
+
+/// Every rule type with suggested parameters, in catalog order.
+pub fn rule_catalog() -> Vec<RuleType> {
+    RuleKind::catalog()
+        .into_iter()
+        .map(|kind| RuleType {
+            type_id: kind.type_id().into(),
+            name: kind_name(kind.type_id()).unwrap_or_default().into(),
+            category: kind.category(),
+            shift_level: kind.is_shift_level(),
+            params: params_text(&kind),
+            kind,
+        })
+        .collect()
+}
 
 pub const DEPARTMENT: &[&str] = &["code", "name", "time_zone", "weekend_days"];
 pub const HOLIDAYS: &[&str] = &["date", "name"];

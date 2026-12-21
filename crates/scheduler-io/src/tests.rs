@@ -311,3 +311,19 @@ fn exchange_lend_and_rule_pack() {
     assert_eq!(apply_rule_pack(&mut ed, &pack), (2, 0));
     assert_eq!(apply_rule_pack(&mut ed, &pack), (0, 2));
 }
+
+/// Verifies FR-RUL-001: every catalog rule type round-trips through the sheet params format.
+#[test]
+fn rule_catalog_round_trips() {
+    let cat = crate::sheets::rule_catalog();
+    assert_eq!(cat.len(), 24);
+    for t in cat {
+        assert_eq!(
+            parse_kind(&t.type_id, &t.params).unwrap(),
+            t.kind,
+            "{}",
+            t.type_id
+        );
+        assert!(t.kind.validate().is_ok(), "{}", t.type_id);
+    }
+}

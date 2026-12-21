@@ -773,7 +773,12 @@ pub fn score(ctx: &Context, schedule: &Schedule, cfg: &ScoringConfig) -> Scoreca
         C::Cost,
         C::Validity,
     ] {
-        let ms: Vec<&Metric> = metrics.iter().filter(|m| m.category == c).collect();
+        // The Validity category answers "does this break a hard rule?" (M-VIO-1 only). Soft
+        // breaches are already scored in their own categories; M-VIO-2 stays in the composite.
+        let ms: Vec<&Metric> = metrics
+            .iter()
+            .filter(|m| m.category == c && (c != C::Validity || m.id == "M-VIO-1"))
+            .collect();
         if ms.is_empty() {
             continue;
         }
@@ -943,6 +948,14 @@ mod tests {
         assert!(card.composite.unwrap() < 70.0);
         assert_eq!(card.employees.len(), ctx.data.employees.len());
         assert!(card.metrics.iter().all(|m| (0.0..=1.0).contains(&m.sub)));
+        let validity = |c: &Scorecard| {
+            c.categories
+                .iter()
+                .find(|x| x.category == MetricCategory::Validity)
+                .unwrap()
+                .score
+        };
+        assert_eq!(validity(&card), 100.0, "no hard breaches → Validity 100");
     }
 
     /// Verifies FR-SCO-003: a hard breach makes the composite Invalid.
@@ -965,6 +978,12 @@ mod tests {
             &ScoringConfig::default(),
         );
         assert!(card.composite.is_none());
+        let v = card
+            .categories
+            .iter()
+            .find(|x| x.category == MetricCategory::Validity)
+            .unwrap();
+        assert_eq!(v.score, 0.0);
     }
 
     /// Verifies FR-SCO-021/022.

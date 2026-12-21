@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { parseMode, resolveMode, THEME_STORAGE_KEY, type ThemeMode } from "./mode";
+import { ACCENT_STORAGE_KEY, parseAccent, parseMode, resolveMode, THEME_STORAGE_KEY, type Accent, type ThemeMode } from "./mode";
 
 interface ThemeContextValue {
   mode: ThemeMode;
   resolved: "light" | "dark";
   setMode: (mode: ThemeMode) => void;
+  accent: Accent;
+  setAccent: (accent: Accent) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -12,6 +14,7 @@ const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<ThemeMode>(() => parseMode(localStorage.getItem(THEME_STORAGE_KEY)));
+  const [accent, setAccent] = useState<Accent>(() => parseAccent(localStorage.getItem(ACCENT_STORAGE_KEY)));
   const [systemDark, setSystemDark] = useState(() => darkQuery().matches);
 
   useEffect(() => {
@@ -30,7 +33,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(THEME_STORAGE_KEY, mode); // preference only — never workforce data
   }, [mode, resolved]);
 
-  return <ThemeContext.Provider value={{ mode, resolved, setMode }}>{children}</ThemeContext.Provider>;
+  useEffect(() => {
+    const root = document.documentElement;
+    if (accent === "default") delete root.dataset.accent;
+    else root.dataset.accent = accent;
+    localStorage.setItem(ACCENT_STORAGE_KEY, accent);
+  }, [accent]);
+
+  return <ThemeContext.Provider value={{ mode, resolved, setMode, accent, setAccent }}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {
