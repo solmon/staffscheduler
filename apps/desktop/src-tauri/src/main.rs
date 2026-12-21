@@ -233,7 +233,11 @@ fn employee_ics(
     employee: u32,
     version: u32,
 ) -> R<String> {
-    let stamp = chrono::Utc::now().timestamp() / 60;
+    // Minutes since the Unix epoch. chrono's `clock` feature is off workspace-wide (wasm safety).
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() / 60) as i64)
+        .unwrap_or(0);
     scheduler_io::ics::employee_ics(
         &doc,
         &period,
