@@ -1,13 +1,13 @@
 //! Google OR-Tools CP-SAT backend (feature `cpsat`, desktop only).
 //!
-//! NOT YET COMPILED: OR-Tools isn't installed on the development machine and CI doesn't build
-//! this feature yet. Treat as a sketch until a CI job compiles and tests it.
-//!
-//! Model: one boolean per (demand, eligible employee). Hard: fill ≤ target, effort per person per
+//! Model: one boolean per (open demand, eligible employee), plus a boolean fixed to 1 for every
+//! existing assignment the solver may not change (closed demands in a repair, locked cells), so
+//! those still count toward coverage, effort and rest. Hard: fill ≤ target, effort per person per
 //! shift ≤ 100%, non-combinable jobs alone, no overlapping or too-close shifts (MinRest from the
-//! effective rules). Objective: priority-weighted coverage. The result is then polished by the
-//! shared local search, which also enforces every other rule through the evaluator, and finally
-//! re-checked like every backend.
+//! effective rules). Objective: priority-weighted coverage. The solution replaces the open demands'
+//! assignees; it is then polished by the shared local search, which also enforces every other rule
+//! through the evaluator, and finally re-checked like every backend. If the fixed assignments are
+//! infeasible on their own, it falls back to local search from the request.
 
 use crate::state::State;
 use crate::{Capabilities, Platform, SolveEnv, SolveError, SolveOutput, SolveRequest, Solver};
@@ -38,29 +38,43 @@ impl Solver for CpSatSolver {
         req: &SolveRequest,
         env: &mut SolveEnv,
     ) -> Result<SolveOutput, SolveError> {
+        let mut st: State = req.state(ctx);
+        let is_open = |d: usize| req.open.as_ref().is_none_or(|o| o[d]);
+        let fixed = |st: &State, d: usize, e: u32| {
+            st.has(d, e) && (!is_open(d) || st.locked.contains(&(d as u32, e)))
+        };
         let mut model = CpModelBuilder::default();
         let mut vars: Vec<(usize, u32, BoolVar)> = Vec::new();
         for (d, el) in ctx.eligible.iter().enumerate() {
-            if req.open.as_ref().is_some_and(|o| !o[d]) {
-                continue;
-            }
             for &e in el {
-                vars.push((d, e, model.new_bool_var()));
+                if !is_open(d) && !st.has(d, e) {
+                    continue;
+                }
+                let v = model.new_bool_var();
+                if fixed(&st, d, e) {
+                    model.add_eq(LinearExpr::from(v), 1);
+                }
+                vars.push((d, e, v));
             }
         }
         let mut by_demand: HashMap<usize, Vec<BoolVar>> = HashMap::new();
         let mut by_emp_shift: HashMap<(u32, u32), Vec<(usize, BoolVar)>> = HashMap::new();
-        for (d, e, v) in &vars {
-            by_demand.entry(*d).or_default().push(v.clone());
+        for &(d, e, v) in &vars {
+            by_demand.entry(d).or_default().push(v);
             by_emp_shift
-                .entry((*e, ctx.demand[*d].shift.0))
+                .entry((e, ctx.demand[d].shift.0))
                 .or_default()
-                .push((*d, v.clone()));
+                .push((d, v));
         }
         for (d, vs) in &by_demand {
+            // Fixed assignees without a variable (no longer eligible) still take a slot.
+            let held = st.assignees[*d]
+                .iter()
+                .filter(|&&e| fixed(&st, *d, e) && ctx.eligible[*d].binary_search(&e).is_err())
+                .count() as i64;
             model.add_le(
-                vs.iter().map(|v| (1, v.clone())).collect::<LinearExpr>(),
-                ctx.demand[*d].target_slots as i64,
+                vs.iter().map(|&v| (1, v)).collect::<LinearExpr>(),
+                (ctx.demand[*d].target_slots as i64 - held).max(0),
             );
         }
         // Per person per shift: effort ≤ 100 and non-combinable jobs alone; `works` indicator.
@@ -68,7 +82,7 @@ impl Solver for CpSatSolver {
         for ((e, sh), vs) in &by_emp_shift {
             model.add_le(
                 vs.iter()
-                    .map(|(d, v)| (ctx.demand[*d].effort_pct as i64, v.clone()))
+                    .map(|(d, v)| (ctx.demand[*d].effort_pct as i64, *v))
                     .collect::<LinearExpr>(),
                 100,
             );
@@ -77,19 +91,16 @@ impl Solver for CpSatSolver {
                     let others: LinearExpr = vs
                         .iter()
                         .filter(|(d2, _)| d2 != d)
-                        .map(|(_, v2)| (1, v2.clone()))
+                        .map(|(_, v2)| (1, *v2))
                         .collect();
                     // v ⇒ no other job on this shift: others + n·v ≤ n
                     let n = vs.len() as i64;
-                    model.add_le(others + LinearExpr::from((n, v.clone())), n);
+                    model.add_le(others + LinearExpr::from((n, *v)), n);
                 }
             }
             let w = model.new_bool_var();
             for (_, v) in vs {
-                model.add_le(
-                    LinearExpr::from((1, v.clone())) - LinearExpr::from((1, w.clone())),
-                    0,
-                );
+                model.add_le(LinearExpr::from((1, *v)) - LinearExpr::from((1, w)), 0);
             }
             works.insert((*e, *sh), w);
         }
@@ -117,30 +128,46 @@ impl Solver for CpSatSolver {
                     let (a, b) = (&ctx.shifts[*sa as usize], &ctx.shifts[*sb as usize]);
                     let (first, second) = if a.start <= b.start { (a, b) } else { (b, a) };
                     if second.start - first.end < rest_min || first.overlaps(second) {
-                        model.add_at_most_one([(*wa).clone(), (*wb).clone()]);
+                        model.add_at_most_one([**wa, **wb]);
                     }
                 }
             }
         }
         let objective: LinearExpr = vars
             .iter()
-            .map(|(d, _, v)| {
-                (
-                    (unfilled_weight(ctx.demand[*d].priority) * 10.0) as i64,
-                    v.clone(),
-                )
-            })
+            .map(|&(d, _, v)| ((unfilled_weight(ctx.demand[d].priority) * 10.0) as i64, v))
             .collect();
         model.maximize(objective);
         let response = model.solve();
-        match response.status() {
-            CpSolverStatus::Optimal | CpSolverStatus::Feasible => {}
-            status => return Err(SolveError::Infeasible(format!("{status:?}"))),
+        if !matches!(
+            response.status(),
+            CpSolverStatus::Optimal | CpSolverStatus::Feasible
+        ) {
+            return crate::HeuristicSolver::default().solve(ctx, req, env);
         }
-        let mut st: State = req.state(ctx);
-        for (d, e, v) in &vars {
-            if v.solution_value(&response) && !st.has(*d, *e) {
-                st.add(*d, *e);
+        // The solution replaces the open demands' assignees (locked cells stay).
+        for &(d, e, v) in &vars {
+            if !is_open(d) {
+                continue;
+            }
+            let chosen = v.solution_value(&response);
+            if chosen && !st.has(d, e) {
+                st.add(d, e);
+            } else if !chosen && st.has(d, e) && !st.locked.contains(&(d as u32, e)) {
+                st.remove(d, e);
+            }
+        }
+        for d in (0..ctx.demand.len()).filter(|&d| is_open(d)) {
+            let gone: Vec<u32> = st.assignees[d]
+                .iter()
+                .copied()
+                .filter(|&e| {
+                    ctx.eligible[d].binary_search(&e).is_err()
+                        && !st.locked.contains(&(d as u32, e))
+                })
+                .collect();
+            for e in gone {
+                st.remove(d, e);
             }
         }
         st.strip_hard();

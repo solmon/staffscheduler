@@ -29,8 +29,9 @@ cargo clippy --workspace --exclude staffscheduler-desktop --all-targets -- -D wa
 cargo fmt --all
 cargo check -p scheduler-wasm --target wasm32-unknown-unknown   # shared crates must stay wasm-safe
 
-npm run desktop:dev           # Tauri dev. Needs WebKitGTK 4.1 + pkg-config on Linux (NOT installed here)
-cargo test -p scheduler-engine --features cpsat   # needs OR-Tools C++ installed (NOT installed here)
+npm run desktop:dev           # Tauri dev. Needs WebKitGTK 4.1 + pkg-config on Linux
+LD_LIBRARY_PATH=/opt/ortools/lib cargo test -p scheduler-engine --features cpsat   # OR-Tools C++ in /opt/ortools (or $ORTOOLS_PREFIX) + protoc
+(cd apps/desktop && npx tauri dev --features cpsat)   # desktop with CP-SAT; build.rs embeds the OR-Tools RPATH
 cargo deny --all-features check                   # licenses/advisories/sources policy in deny.toml (CI gate)
 node scripts/size-budget.mjs apps/web/dist 3145728 # NFR-OPS-007 first-load budget (CI gate)
 ```
@@ -60,7 +61,7 @@ apps/desktop/src-tauri    Tauri 2 shell; engine commands mirror the WASM API; ws
 - **Option fields** are typed `T | undefined` by tsify, but the JSON-compatible serializer returns `null`. Send `undefined` from TypeScript and test with `== null`.
 - **No `tsify` `into_wasm_abi`.** It's deprecated because it leaks memory. Types derive `Tsify` for generated `.d.ts` only. Values cross the boundary through `serde_wasm_bindgen`, with `#[wasm_bindgen(unchecked_return_type = "…")]` and `unchecked_param_type` for typing.
 - **Eligibility is computed once**, in `Staff::eligibility` (returns `Ineligible` reason codes). Every backend and the checker must reuse it. Every backend's output is verified by `scheduler_engine::check`, and `every_backend_passes_checker_on_demo` loops over the registry.
-- **Not yet built:** the FR-IMP-003 error workbook (import errors are listed on screen), passphrase encryption, a cross-store conformance test, and Windows code signing. The desktop app and CP-SAT have never been compiled on this machine; CI compiles them.
+- **Not yet built:** the FR-IMP-003 error workbook (import errors are listed on screen), passphrase encryption, a cross-store conformance test, and Windows code signing.
 
 ## Frontend specifics
 
